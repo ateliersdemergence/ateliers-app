@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { format, startOfWeek, addDays, addWeeks, subWeeks, isSameDay, isToday, parseISO, isSameWeek, startOfMonth, endOfMonth, addMonths, subMonths, isSameMonth, eachDayOfInterval, getWeek, isBefore, startOfDay } from 'date-fns'
 import { fr } from 'date-fns/locale'
-import { ChevronLeft, ChevronRight, Lock, Plus } from 'lucide-react'
+import { CalendarDays, CalendarRange, ChevronLeft, ChevronRight, List, Lock, Plus } from 'lucide-react'
 import AtelierCard from './AtelierCard'
 import DayActionModal from './DayActionModal'
 import type { Atelier, Indisponibilite } from '@/types'
@@ -25,7 +25,23 @@ interface Props {
 const DAY_NAMES = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
 const DAY_NAMES_FULL = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche']
 
-type ViewMode = 'week' | 'month'
+type ViewMode = 'week' | 'month' | 'list'
+
+const VIEWS: { id: ViewMode; label: string; icon: typeof List }[] = [
+  { id: 'week', label: 'Semaine', icon: CalendarRange },
+  { id: 'month', label: 'Mois', icon: CalendarDays },
+  { id: 'list', label: 'Liste', icon: List },
+]
+
+// Date et heure actuelles à Paris, « yyyy-MM-dd HH:mm » : même résultat
+// sur le serveur (UTC) et dans le navigateur
+function parisNow(): string {
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Paris',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(new Date())
+}
 
 export default function PlanningView({ ateliers, userReservations, userPendingPayments, paymentNotice, isLoggedIn, userRole, userId, indispos, isSuperAdmin }: Props) {
   const router = useRouter()
@@ -38,6 +54,10 @@ export default function PlanningView({ ateliers, userReservations, userPendingPa
   const [currentWeek, setCurrentWeek] = useState(new Date())
   const [currentMonth, setCurrentMonth] = useState(new Date())
   const [viewMode, setViewMode] = useState<ViewMode>('week')
+
+  // Atelier terminé : son heure de fin est passée
+  const now = parisNow()
+  const isPast = (a: Atelier) => `${a.date} ${a.end_time.slice(0, 5)}` <= now
 
   const weekStart = startOfWeek(currentWeek, { weekStartsOn: 1 })
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i))
@@ -182,13 +202,12 @@ export default function PlanningView({ ateliers, userReservations, userPendingPa
     />
   )
 
-  function toggleView() {
-    if (viewMode === 'week') {
-      setCurrentMonth(currentWeek)
-      setViewMode('month')
-    } else {
-      setViewMode('week')
+  function switchView(mode: ViewMode) {
+    if (mode === 'month' && viewMode === 'week') setCurrentMonth(currentWeek)
+    if (mode === 'week' && viewMode === 'month') {
+      setCurrentWeek(isSameMonth(currentMonth, new Date()) ? new Date() : startOfMonth(currentMonth))
     }
+    setViewMode(mode)
   }
 
   const atelierCard = (atelier: Atelier) => (
@@ -203,6 +222,7 @@ export default function PlanningView({ ateliers, userReservations, userPendingPa
       canViewParticipants={userRole === 'admin' || (userRole === 'animateur' && atelier.animateur_id === userId)}
       canEdit={userRole === 'admin'}
       canDelete={userRole === 'admin' || (userRole === 'animateur' && atelier.animateur_id === userId)}
+      isPast={isPast(atelier)}
     />
   )
 
@@ -229,10 +249,121 @@ export default function PlanningView({ ateliers, userReservations, userPendingPa
     </div>
   )
 
+  const noticeEl = notice && (
+    <div className={`mb-6 flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${
+      notice === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-amber-200 bg-amber-50 text-amber-800'
+    }`}>
+      <span>
+        {notice === 'error'
+          ? 'Un problème est survenu avec le paiement. Si vous avez été débité, contactez-nous.'
+          : 'Paiement annulé : aucun montant n’a été débité et la place a été libérée.'}
+      </span>
+      <button onClick={() => setNotice(null)} className="font-semibold opacity-70 hover:opacity-100" aria-label="Fermer">×</button>
+    </div>
+  )
+
+  const viewSwitcher = (
+    <div className="flex justify-end mb-4">
+      <div role="tablist" aria-label="Affichage du planning" className="inline-flex p-1 rounded-xl bg-white border border-[var(--border)]">
+        {VIEWS.map(v => {
+          const active = viewMode === v.id
+          const Icon = v.icon
+          return (
+            <button
+              key={v.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => switchView(v.id)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                active ? 'bg-[var(--primary)] text-white' : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {v.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+
+  const backPill = (label: string, onClick: () => void) => (
+    <button
+      onClick={onClick}
+      className="px-2 py-0.5 rounded-full bg-[var(--primary-light)] text-[var(--primary)] font-medium hover:bg-[var(--primary)] hover:text-white transition-colors"
+    >
+      {label}
+    </button>
+  )
+
+  /* ── VUE LISTE : ateliers à venir ── */
+  if (viewMode === 'list') {
+    const upcoming = ateliers.filter(a => !isPast(a))
+    const groups: { date: string; items: Atelier[] }[] = []
+    for (const a of upcoming) {
+      const last = groups[groups.length - 1]
+      if (last && last.date === a.date) last.items.push(a)
+      else groups.push({ date: a.date, items: [a] })
+    }
+    const today = now.slice(0, 10)
+    const tomorrow = format(addDays(parseISO(today), 1), 'yyyy-MM-dd')
+
+    return (
+      <div>
+        {noticeEl}
+        {viewSwitcher}
+
+        {groups.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-16 text-center bg-white rounded-2xl border border-[var(--border)]">
+            <p className="text-[var(--muted)] text-sm">Aucun atelier à venir pour le moment</p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-8">
+            {groups.map((g, gi) => {
+              const day = parseISO(g.date)
+              const newMonth = gi === 0 || g.date.slice(0, 7) !== groups[gi - 1].date.slice(0, 7)
+              const tag = g.date === today ? 'Aujourd’hui' : g.date === tomorrow ? 'Demain' : null
+              return (
+                <section key={g.date} className="flex flex-col gap-3">
+                  {newMonth && (
+                    <h2 className="text-lg font-bold text-[var(--foreground)] capitalize border-b border-[var(--border)] pb-2">
+                      {format(day, 'MMMM yyyy', { locale: fr })}
+                    </h2>
+                  )}
+                  <div className="flex items-center gap-2 px-1 flex-wrap">
+                    <p className="text-sm font-semibold text-[var(--foreground)] capitalize">
+                      {format(day, 'EEEE d MMMM', { locale: fr })}
+                    </p>
+                    {tag && (
+                      <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[var(--primary-light)] text-[var(--primary)]">{tag}</span>
+                    )}
+                    <span className="text-xs text-[var(--muted)]">
+                      · {g.items.length} atelier{g.items.length > 1 ? 's' : ''}
+                    </span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {g.items.map(a => atelierCard(a))}
+                  </div>
+                </section>
+              )
+            })}
+          </div>
+        )}
+
+        {legend}
+        {modalEl}
+      </div>
+    )
+  }
+
   /* ── VUE SEMAINE ── */
   if (viewMode === 'week') {
     return (
       <div>
+        {noticeEl}
+        {viewSwitcher}
+
         {/* Navigation */}
         <div className="flex items-center justify-between mb-6 bg-white rounded-2xl border border-[var(--border)] px-4 py-3 sm:px-5 sm:py-4">
           <button
@@ -247,14 +378,9 @@ export default function PlanningView({ ateliers, userReservations, userPendingPa
             </p>
             <p className="text-xs text-[var(--muted)] mt-0.5 flex items-center justify-center gap-2 flex-wrap">
               {format(weekStart, 'd')} – {format(addDays(weekStart, 6), 'd MMMM', { locale: fr })}
-              {isCurrentWeek && (
-                <button
-                  onClick={toggleView}
-                  className="px-2 py-0.5 rounded-full bg-[var(--primary-light)] text-[var(--primary)] font-medium hover:bg-[var(--primary)] hover:text-white transition-colors"
-                >
-                  Cette semaine
-                </button>
-              )}
+              {isCurrentWeek
+                ? <span className="px-2 py-0.5 rounded-full bg-[var(--primary-light)] text-[var(--primary)] font-medium">Cette semaine</span>
+                : backPill('Revenir à cette semaine', () => setCurrentWeek(new Date()))}
             </p>
           </div>
           <button
@@ -331,18 +457,9 @@ export default function PlanningView({ ateliers, userReservations, userPendingPa
   /* ── VUE MOIS ── */
   return (
     <div>
-      {notice && (
-        <div className={`mb-6 flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${
-          notice === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-amber-200 bg-amber-50 text-amber-800'
-        }`}>
-          <span>
-            {notice === 'error'
-              ? 'Un problème est survenu avec le paiement. Si vous avez été débité, contactez-nous.'
-              : 'Paiement annulé : aucun montant n’a été débité et la place a été libérée.'}
-          </span>
-          <button onClick={() => setNotice(null)} className="font-semibold opacity-70 hover:opacity-100" aria-label="Fermer">×</button>
-        </div>
-      )}
+      {noticeEl}
+      {viewSwitcher}
+
 
       {/* Navigation */}
       <div className="flex items-center justify-between mb-6 bg-white rounded-2xl border border-[var(--border)] px-4 py-3 sm:px-5 sm:py-4">
@@ -357,12 +474,9 @@ export default function PlanningView({ ateliers, userReservations, userPendingPa
             {format(currentMonth, 'MMMM yyyy', { locale: fr })}
           </p>
           <p className="text-xs text-[var(--muted)] mt-0.5 flex items-center justify-center gap-2">
-            <button
-              onClick={toggleView}
-              className="px-2 py-0.5 rounded-full bg-[var(--primary-light)] text-[var(--primary)] font-medium hover:bg-[var(--primary)] hover:text-white transition-colors"
-            >
-              {isCurrentMonth ? 'Ce mois-ci' : 'Vue mois'}
-            </button>
+            {isCurrentMonth
+              ? <span className="px-2 py-0.5 rounded-full bg-[var(--primary-light)] text-[var(--primary)] font-medium">Ce mois-ci</span>
+              : backPill('Revenir à ce mois', () => setCurrentMonth(new Date()))}
           </p>
         </div>
         <button

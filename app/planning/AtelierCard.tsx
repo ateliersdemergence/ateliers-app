@@ -28,9 +28,11 @@ interface Props {
   canViewParticipants?: boolean
   canEdit?: boolean
   canDelete?: boolean
+  // Atelier passé : affiché avec la mention « Terminé », plus de réservation
+  isPast?: boolean
 }
 
-export default function AtelierCard({ atelier, isReserved, isPendingPayment = false, isLoggedIn, userRole, canViewParticipants, canEdit, canDelete }: Props) {
+export default function AtelierCard({ atelier, isReserved, isPendingPayment = false, isLoggedIn, userRole, canViewParticipants, canEdit, canDelete, isPast = false }: Props) {
   const [reserved, setReserved] = useState(isReserved)
   const [loading, setLoading] = useState(false)
   const [showParticipants, setShowParticipants] = useState(false)
@@ -100,6 +102,7 @@ export default function AtelierCard({ atelier, isReserved, isPendingPayment = fa
   const isFree = price === 0 || userRole === 'collaborateur' || userRole === 'admin'
 
   async function handleReservation() {
+    if (isPast) return
     if (!isLoggedIn) { router.push('/connexion'); return }
 
     if (!reserved) {
@@ -166,19 +169,26 @@ export default function AtelierCard({ atelier, isReserved, isPendingPayment = fa
         onClick={() => canViewParticipants && setShowParticipants(true)}
         className={`w-full rounded-2xl border bg-white flex flex-col overflow-hidden transition-all duration-200 hover:shadow-lg hover:-translate-y-0.5 min-h-[260px] ${
           canViewParticipants ? 'cursor-pointer' : ''
-        } ${reserved ? 'ring-2 ring-[var(--primary)] ring-offset-2' : 'border-[var(--border)]'}`}
+        } ${isPast ? 'opacity-70' : ''} ${reserved && !isPast ? 'ring-2 ring-[var(--primary)] ring-offset-2' : 'border-[var(--border)]'}`}
       >
-        <div className={`h-1.5 ${isTravail ? 'bg-[var(--travail)]' : 'bg-[var(--detente)]'}`} />
+        <div className={`h-1.5 ${isPast ? 'bg-[var(--border)]' : isTravail ? 'bg-[var(--travail)]' : 'bg-[var(--detente)]'}`} />
 
         <div className="p-4 flex flex-col gap-3 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-              isTravail
-                ? 'bg-[var(--travail-light)] text-[var(--travail)]'
-                : 'bg-[var(--detente-light)] text-[var(--detente)]'
-            }`}>
-              {isTravail ? 'Professionnel' : 'Ludique'}
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+              <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                isTravail
+                  ? 'bg-[var(--travail-light)] text-[var(--travail)]'
+                  : 'bg-[var(--detente-light)] text-[var(--detente)]'
+              }`}>
+                {isTravail ? 'Professionnel' : 'Ludique'}
+              </span>
+              {isPast && (
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[var(--border)] text-[var(--muted)]">
+                  Terminé
+                </span>
+              )}
+            </div>
             {canEdit && (
               <button
                 type="button"
@@ -234,6 +244,14 @@ export default function AtelierCard({ atelier, isReserved, isPendingPayment = fa
             </button>
           )}
 
+          {isPast ? (
+            <div className="mt-auto flex items-center gap-1">
+              <Users className="w-3 h-3 text-[var(--muted)]" />
+              <span className="text-xs font-medium text-[var(--muted)]">
+                {spotsTaken} participant{spotsTaken > 1 ? 's' : ''}
+              </span>
+            </div>
+          ) : (
           <div className="mt-auto">
             {price > 0 && (
               <div className="mb-2 flex flex-col gap-0.5">
@@ -275,7 +293,13 @@ export default function AtelierCard({ atelier, isReserved, isPendingPayment = fa
               />
             </div>
           </div>
+          )}
 
+          {isPast ? (
+            <div className="w-full py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 bg-[var(--background)] text-[var(--muted)] border border-[var(--border)]">
+              {reserved ? <><CheckCircle2 className="w-3.5 h-3.5" /> Vous y avez participé</> : 'Atelier terminé'}
+            </div>
+          ) : (
           <button
             onClick={e => { e.stopPropagation(); handleReservation() }}
             disabled={loading || (isFull && !reserved && !isPendingPayment)}
@@ -305,6 +329,7 @@ export default function AtelierCard({ atelier, isReserved, isPendingPayment = fa
               'Se connecter'
             )}
           </button>
+          )}
         </div>
       </div>
 
