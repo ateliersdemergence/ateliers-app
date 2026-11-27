@@ -11,13 +11,17 @@ export default async function PlanningPage({
   const { paiement } = await searchParams
   const supabase = await createClient()
 
+  // Ateliers passés conservés (mention « Terminé ») sur les 12 derniers mois
+  const since = new Date()
+  since.setFullYear(since.getFullYear() - 1)
+
   const { data: ateliers } = await supabase
     .from('ateliers_with_spots')
     .select('*, users!ateliers_animateur_id_fkey(full_name, email)')
     .or('is_cancelled.eq.false,is_cancelled.is.null')
     // Seuls les ateliers validés par le super admin sont publiés
     .eq('status', 'approved')
-    .gte('date', new Date().toISOString().split('T')[0])
+    .gte('date', since.toISOString().split('T')[0])
     .order('date', { ascending: true })
     .order('start_time', { ascending: true })
 
